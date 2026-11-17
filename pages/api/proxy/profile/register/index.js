@@ -1,5 +1,6 @@
 import bcrypt from 'bcryptjs';
 import prisma from '../../../../../lib/prisma';
+import { sendWelcomeEmail } from '../../../../../services/emailService';
 
 export default async function handler(req, res) {
     if (req.method !== 'POST') {
@@ -37,6 +38,14 @@ export default async function handler(req, res) {
                 password: hashedPassword,
                 nombres: cleanNombres
             }
+        });
+
+        // Enviar correo de bienvenida automático al cliente
+        sendWelcomeEmail({
+            email: cleanEmail,
+            name: cleanNombres
+        }).catch(emailErr => {
+            console.error('[Registration] Falló el despacho del correo de bienvenida:', emailErr);
         });
 
         return res.status(201).json({

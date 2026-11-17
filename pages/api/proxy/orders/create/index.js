@@ -2,6 +2,7 @@ import jwt from 'jsonwebtoken';
 import prisma from '../../../../../lib/prisma';
 import { IngramAdapter } from '../../../../../services/wholesalers/IngramAdapter';
 import { computeSalePrice } from '../../../../../lib/pricing';
+import { sendOrderConfirmationEmail } from '../../../../../services/emailService';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'CTI_TEMP_SECRET_KEY';
 
@@ -194,6 +195,25 @@ export default async function handler(req, res) {
         ]);
 
         console.log(`[Checkout] Orden CTI-${order.id} creada localmente. Estado: PAID.`);
+
+        // 4.1 Enviar correo automático de confirmación de compra y datos de envío al comprador
+        try {
+            const buyerUser = await db.user.findUnique({ where: { id: userId } });
+            sendOrderConfirmationEmail({
+                orderId: order.id,
+                total: total,
+                subtotal: subtotal,
+                shipping: shipping,
+                items: cartItems,
+                address: address || {},
+                user: buyerUser || {},
+                paymentMethod: payment_method
+            }).catch(emailErr => {
+                console.error('[Checkout] Error enviando correo de confirmación de orden:', emailErr);
+            });
+        } catch (buyerErr) {
+            console.error('[Checkout] Error obteniendo usuario para email de confirmación:', buyerErr);
+        }
 
         // 5. Automatización B2B: Enviar orden a Ingram Micro
         let ingramResponse = null;
