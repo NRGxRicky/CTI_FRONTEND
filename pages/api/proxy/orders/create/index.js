@@ -204,7 +204,8 @@ export default async function handler(req, res) {
                 total: total,
                 subtotal: subtotal,
                 shipping: shipping,
-                items: cartItems,
+                // Usar el precio de venta congelado (con margen), no el costo del producto
+                items: cartItems.map((ci, idx) => ({ ...ci, price: orderItemsData[idx].price })),
                 address: address || {},
                 user: buyerUser || {},
                 paymentMethod: payment_method

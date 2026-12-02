@@ -6,6 +6,25 @@
 const RESEND_API_URL = 'https://api.resend.com/emails';
 
 /**
+ * Escapa texto proporcionado por el usuario antes de insertarlo en HTML
+ */
+function escapeHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+/**
+ * Limpia texto para el asunto del correo (sin saltos de línea ni etiquetas, longitud acotada)
+ */
+function cleanSubjectText(value, max = 60) {
+    return String(value ?? '').replace(/[\r\n<>]/g, ' ').trim().slice(0, max);
+}
+
+/**
  * Low-level function to dispatch an email via Resend REST API
  */
 export async function sendEmail({ to, subject, html, text, bcc, cc }) {
@@ -95,11 +114,13 @@ export async function sendEmail({ to, subject, html, text, bcc, cc }) {
 export async function sendWelcomeEmail({ email, name }) {
     if (!email) return { success: false, error: 'NO_EMAIL' };
 
-    const displayName = (name || '').trim() || 'cliente';
+    const rawName = (name || '').trim() || 'cliente';
+    const displayName = escapeHtml(rawName);
+    const safeEmail = escapeHtml(email);
     const pageUrl = process.env.NEXT_PUBLIC_PAGE_URL || 'https://ctisystems.com.mx';
     const loginUrl = `${pageUrl.replace(/\/$/, '')}/login`;
 
-    const subject = `¡Bienvenido a CTI Systems, ${displayName}! Tu cuenta está lista`;
+    const subject = `¡Bienvenido a CTI Systems, ${cleanSubjectText(rawName)}! Tu cuenta está lista`;
 
     const html = `
 <!DOCTYPE html>
@@ -144,9 +165,9 @@ export async function sendWelcomeEmail({ email, name }) {
 
                 <div class="card-info">
                     <div class="card-info-title">Datos de tu cuenta</div>
-                    <div class="card-info-detail">✉️ Correo de acceso: <strong>${email}</strong></div>
+                    <div class="card-info-detail">✉️ Correo de acceso: <strong>${safeEmail}</strong></div>
                     <div style="font-size: 13px; color: #64748b; margin-top: 6px;">
-                        Estado: <span style="color: #059669; font-weight: 600;">✓ Activa y verificada</span>
+                        Estado: <span style="color: #059669; font-weight: 600;">✓ Cuenta activa</span>
                     </div>
                 </div>
 
@@ -198,7 +219,8 @@ export async function sendOrderConfirmationEmail({
         return { success: false, error: 'NO_EMAIL' };
     }
 
-    const customerName = `${address.nombres || user.nombres || ''} ${address.apellidos || ''}`.trim() || 'Estimado Cliente';
+    const customerName = escapeHtml(`${address.nombres || user.nombres || ''} ${address.apellidos || ''}`.trim() || 'Estimado Cliente');
+    const safePaymentMethod = escapeHtml(paymentMethod);
     const pageUrl = process.env.NEXT_PUBLIC_PAGE_URL || 'https://ctisystems.com.mx';
     const orderDisplayId = `CTI-${orderId}`;
 
@@ -210,8 +232,8 @@ export async function sendOrderConfirmationEmail({
 
     // Generar filas de productos
     const itemsHtml = items.map(item => {
-        const itemTitle = item.product?.titulo || item.titulo || `Producto (ID ${item.productId || ''})`;
-        const itemQty = item.quantity || 1;
+        const itemTitle = escapeHtml(item.product?.titulo || item.titulo || `Producto (ID ${item.productId || ''})`);
+        const itemQty = Number(item.quantity) || 1;
         const itemPrice = Number(item.price || item.product?.price || 0);
         const itemTotal = (itemPrice * itemQty).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -229,11 +251,11 @@ export async function sendOrderConfirmationEmail({
     }).join('');
 
     // Datos de envío formateados
-    const fullStreet = `${address.calle || ''} #${address.numero || ''} ${address.numero_interior ? 'Int ' + address.numero_interior : ''}`.trim();
-    const cityState = `${address.ciudad || address.municipio || ''}${address.ciudad && address.estado ? ', ' : ''}${address.estado || ''}`.trim();
-    const postalCode = address.codigo_postal ? `C.P. ${address.codigo_postal}` : '';
-    const colony = address.colonia ? `Col. ${address.colonia}` : '';
-    const phone = address.telefono || user.telefono || 'No proporcionado';
+    const fullStreet = escapeHtml(`${address.calle || ''} #${address.numero || ''} ${address.numero_interior ? 'Int ' + address.numero_interior : ''}`.trim());
+    const cityState = escapeHtml(`${address.ciudad || address.municipio || ''}${address.ciudad && address.estado ? ', ' : ''}${address.estado || ''}`.trim());
+    const postalCode = address.codigo_postal ? `C.P. ${escapeHtml(address.codigo_postal)}` : '';
+    const colony = address.colonia ? `Col. ${escapeHtml(address.colonia)}` : '';
+    const phone = escapeHtml(address.telefono || user.telefono || 'No proporcionado');
 
     const subject = `Confirmación de tu compra en CTI Systems • Pedido #${orderDisplayId}`;
 
@@ -309,7 +331,7 @@ export async function sendOrderConfirmationEmail({
                         </tr>
                         <tr class="totals-row">
                             <td>Método de Pago:</td>
-                            <td style="text-align: right;">${paymentMethod}</td>
+                            <td style="text-align: right;">${safePaymentMethod}</td>
                         </tr>
                         <tr class="total-highlight">
                             <td>Total Pagado:</td>
