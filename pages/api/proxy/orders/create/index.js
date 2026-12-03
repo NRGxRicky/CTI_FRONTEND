@@ -5,6 +5,8 @@ import { computeSalePrice } from '../../../../../lib/pricing';
 import { sendOrderConfirmationEmail } from '../../../../../services/emailService';
 import {
     getGlobalPaymentsConfig,
+    isGlobalPaymentsTestMode,
+    isTestPaymentAllowedFor,
     isGatewayOrderIdForUser,
     fetchGatewayOrder,
     evaluateGatewayOrder
@@ -91,12 +93,22 @@ export default async function handler(req, res) {
         // 3. Verificar el pago SIEMPRE del lado del servidor, consultando al proveedor.
         //    Solo se aceptan métodos con verificación; cualquier otro valor se rechaza.
         let transactionId = null;
+        // Pago de prueba (sandbox del banco): no se cobra dinero real y el pedido nunca va a Ingram
+        let isTestPayment = false;
 
         if (payment_method === 'globalpayments') {
             const gpConfig = getGlobalPaymentsConfig();
             if (!gpConfig) {
                 console.error('[Global Payments] Credenciales no configuradas; no se puede verificar el pago.');
                 return res.status(503).json({ detail: 'El pago con tarjeta no está disponible en este momento.' });
+            }
+
+            if (isGlobalPaymentsTestMode()) {
+                const payer = await db.user.findUnique({ where: { id: userId }, select: { email: true } });
+                if (!isTestPaymentAllowedFor(payer?.email)) {
+                    return res.status(503).json({ detail: 'El pago con tarjeta no está disponible en este momento.' });
+                }
+                isTestPayment = true;
             }
 
             if (!isGatewayOrderIdForUser(payment_id, userId)) {
@@ -161,9 +173,10 @@ export default async function handler(req, res) {
                     subtotal: parseFloat(subtotal.toFixed(2)),
                     shipping: shipping,
                     total: total,
-                    status: 'PAID',
+                    // Los pagos de prueba quedan PENDING y marcados para que nadie los surta
+                    status: isTestPayment ? 'PENDING' : 'PAID',
                     paymentId: transactionId,
-                    paymentMethod: payment_method,
+                    paymentMethod: isTestPayment ? 'globalpayments_prueba' : payment_method,
                     items: {
                         create: orderItemsData
                     }
@@ -174,7 +187,7 @@ export default async function handler(req, res) {
             })
         ]);
 
-        console.log(`[Checkout] Orden CTI-${order.id} creada localmente. Estado: PAID.`);
+        console.log(`[Checkout] Orden CTI-${order.id} creada localmente. Estado: ${order.status}${isTestPayment ? ' (PAGO DE PRUEBA)' : ''}.`);
 
         // 4.1 Enviar correo automático de confirmación de compra y datos de envío al comprador
         try {
@@ -188,7 +201,8 @@ export default async function handler(req, res) {
                 items: cartItems.map((ci, idx) => ({ ...ci, price: orderItemsData[idx].price })),
                 address: address || {},
                 user: buyerUser || {},
-                paymentMethod: payment_method
+                paymentMethod: isTestPayment ? 'Tarjeta (PRUEBA - sandbox del banco)' : payment_method,
+                isTest: isTestPayment
             }).catch(emailErr => {
                 console.error('[Checkout] Error enviando correo de confirmación de orden:', emailErr);
             });
@@ -196,8 +210,16 @@ export default async function handler(req, res) {
             console.error('[Checkout] Error obteniendo usuario para email de confirmación:', buyerErr);
         }
 
-        // 5. Automatización B2B: Enviar orden a Ingram Micro
+        // 5. Automatización B2B: Enviar orden a Ingram Micro (nunca para pagos de prueba)
         let ingramResponse = null;
+        if (isTestPayment) {
+            console.log(`[Checkout] Orden CTI-${order.id} es de PRUEBA: no se envía a Ingram.`);
+            return res.status(200).json({
+                detail: 'Pago de prueba procesado. El pedido no se enviará.',
+                orderId: order.id,
+                test: true
+            });
+        }
         try {
             const user = await db.user.findUnique({ where: { id: userId } });
             

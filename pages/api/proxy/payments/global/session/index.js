@@ -1,7 +1,12 @@
 import jwt from 'jsonwebtoken';
 import prisma from '../../../../../../lib/prisma';
 import { computeSalePrice } from '../../../../../../lib/pricing';
-import { getGlobalPaymentsConfig, buildGatewayOrderId } from '../../../../../../lib/payments/globalPayments';
+import {
+    getGlobalPaymentsConfig,
+    buildGatewayOrderId,
+    isGlobalPaymentsTestMode,
+    isTestPaymentAllowedFor
+} from '../../../../../../lib/payments/globalPayments';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'CTI_TEMP_SECRET_KEY';
 
@@ -55,6 +60,15 @@ export default async function handler(req, res) {
         }
         const { merchantId, gatewayUrl } = gpConfig;
 
+        // Modo prueba: solo cuentas autorizadas pueden abrir el pago con tarjeta
+        if (isGlobalPaymentsTestMode()) {
+            const payer = await prisma.user.findUnique({ where: { id: userId }, select: { email: true } });
+            if (!isTestPaymentAllowedFor(payer?.email)) {
+                return res.status(503).json({ detail: 'El pago con tarjeta no está disponible en este momento.' });
+            }
+            console.log(`[Global Payments] MODO PRUEBA: sesión para usuario autorizado ${userId}`);
+        }
+
         // 4. Construir URL de callback dinámica (local vs producción)
         const host = req.headers.host || 'localhost:3000';
         const protocol = req.headers['x-forwarded-proto'] || (host.includes('localhost') ? 'http' : 'https');
@@ -98,7 +112,7 @@ export default async function handler(req, res) {
                     currency: 'MXN',
                     amount: total,
                     id: orderId,
-                    description: `Compra de ${cartItems.length} producto(s) en CTI Systems`
+                    description: `${isGlobalPaymentsTestMode() ? 'PRUEBA - ' : ''}Compra de ${cartItems.length} producto(s) en CTI Systems`
                 }
             })
         });

@@ -211,7 +211,8 @@ export async function sendOrderConfirmationEmail({
     items = [],
     address = {},
     user = {},
-    paymentMethod = 'Tarjeta'
+    paymentMethod = 'Tarjeta',
+    isTest = false
 }) {
     const customerEmail = user.email || address.email;
     if (!customerEmail) {
@@ -257,7 +258,10 @@ export async function sendOrderConfirmationEmail({
     const colony = address.colonia ? `Col. ${escapeHtml(address.colonia)}` : '';
     const phone = escapeHtml(address.telefono || user.telefono || 'No proporcionado');
 
-    const subject = `Confirmación de tu compra en CTI Systems • Pedido #${orderDisplayId}`;
+    const subject = `${isTest ? '[PRUEBA] ' : ''}Confirmación de tu compra en CTI Systems • Pedido #${orderDisplayId}`;
+    const testBanner = isTest
+        ? `<div style="background-color:#fef3c7;border:1px solid #f59e0b;color:#92400e;padding:14px 16px;border-radius:8px;font-size:14px;margin-bottom:20px;"><strong>PAGO DE PRUEBA.</strong> Esta compra se hizo en el ambiente de pruebas del banco: no se cobró dinero real y el pedido no se enviará.</div>`
+        : '';
 
     const html = `
 <!DOCTYPE html>
@@ -303,6 +307,7 @@ export async function sendOrderConfirmationEmail({
             </div>
             
             <div class="content">
+                ${testBanner}
                 <div class="greeting">Hola, ${customerName} 👋</div>
                 <div class="lead">
                     Hemos recibido tu pago con éxito. Tu pedido <strong>#${orderDisplayId}</strong> ya fue registrado en nuestro sistema logístico. A continuación te compartimos los detalles de tu compra y los datos de entrega registrados:
@@ -374,4 +379,79 @@ export async function sendOrderConfirmationEmail({
         subject,
         html
     });
+}
+
+/**
+ * Plantilla simple compartida para correos de cuenta (recuperación, alertas de seguridad)
+ */
+function accountEmailLayout({ title, bodyHtml, buttonText, buttonUrl, footerNote }) {
+    const button = buttonUrl
+        ? `<div style="text-align:center;margin:28px 0;"><a href="${buttonUrl}" target="_blank" style="display:inline-block;background-color:#2349f1;color:#ffffff !important;text-decoration:none;font-size:15px;font-weight:600;padding:14px 32px;border-radius:8px;">${escapeHtml(buttonText)}</a></div>`
+        : '';
+    return `
+<!DOCTYPE html>
+<html lang="es">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>${escapeHtml(title)}</title></head>
+<body style="margin:0;padding:0;background-color:#f3f4f6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1f2937;line-height:1.6;">
+    <div style="width:100%;background-color:#f3f4f6;padding:40px 0;">
+        <div style="max-width:600px;margin:0 auto;background-color:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e5e7eb;">
+            <div style="background:linear-gradient(135deg,#1e3a8a 0%,#2349f1 100%);padding:30px;text-align:center;color:#ffffff;">
+                <h1 style="margin:0;font-size:24px;font-weight:700;">CTI Systems</h1>
+                <p style="margin:6px 0 0 0;font-size:14px;opacity:0.9;">${escapeHtml(title)}</p>
+            </div>
+            <div style="padding:32px;font-size:15px;color:#374151;">
+                ${bodyHtml}
+                ${button}
+            </div>
+            <div style="background-color:#f8fafc;padding:22px 32px;text-align:center;border-top:1px solid #e5e7eb;font-size:12px;color:#6b7280;">
+                <p style="margin:0 0 8px 0;">Atención a clientes: <a href="mailto:contacto@ctisystems.com.mx" style="color:#2349f1;text-decoration:none;">contacto@ctisystems.com.mx</a> • Tel: 222 239 9000</p>
+                <p style="margin:0;font-size:11px;color:#9ca3af;">${escapeHtml(footerNote || '')}</p>
+            </div>
+        </div>
+    </div>
+</body>
+</html>`;
+}
+
+/**
+ * Envía el enlace para restablecer la contraseña
+ */
+export async function sendPasswordResetEmail({ email, name, resetUrl, expiresMinutes = 60 }) {
+    if (!email || !resetUrl) return { success: false, error: 'DATOS_INCOMPLETOS' };
+    const displayName = escapeHtml((name || '').trim() || 'cliente');
+    const html = accountEmailLayout({
+        title: 'Restablecer contraseña',
+        bodyHtml: `
+            <p style="font-size:18px;font-weight:700;color:#111827;margin:0 0 12px 0;">Hola, ${displayName}</p>
+            <p>Recibimos una solicitud para restablecer la contraseña de tu cuenta <strong>${escapeHtml(email)}</strong>.</p>
+            <p>Da clic en el botón para crear una contraseña nueva. El enlace vence en <strong>${Number(expiresMinutes)} minutos</strong> y solo se puede usar una vez.</p>`,
+        buttonText: 'Crear nueva contraseña',
+        buttonUrl: resetUrl,
+        footerNote: 'Si no solicitaste este cambio, ignora este correo: tu contraseña actual sigue funcionando.'
+    });
+    return sendEmail({ to: email, subject: 'Restablece tu contraseña de CTI Systems', html });
+}
+
+/**
+ * Alerta de seguridad: la contraseña de la cuenta cambió
+ */
+export async function sendPasswordChangedEmail({ email, name, via = 'perfil' }) {
+    if (!email) return { success: false, error: 'NO_EMAIL' };
+    const displayName = escapeHtml((name || '').trim() || 'cliente');
+    const pageUrl = (process.env.NEXT_PUBLIC_PAGE_URL || 'https://ctisystems.com.mx').replace(/\/$/, '');
+    const when = new Date().toLocaleString('es-MX', { timeZone: 'America/Mexico_City', dateStyle: 'long', timeStyle: 'short' });
+    const viaText = via === 'recuperacion' ? 'con el enlace de recuperación de contraseña' : 'desde la sección Seguridad de tu perfil';
+    const html = accountEmailLayout({
+        title: 'Alerta de seguridad',
+        bodyHtml: `
+            <p style="font-size:18px;font-weight:700;color:#111827;margin:0 0 12px 0;">Hola, ${displayName}</p>
+            <p>La contraseña de tu cuenta <strong>${escapeHtml(email)}</strong> se cambió el <strong>${escapeHtml(when)}</strong> (hora del centro de México), ${viaText}.</p>
+            <div style="background-color:#fef2f2;border-left:4px solid #dc2626;padding:14px 16px;border-radius:6px;font-size:14px;color:#991b1b;margin-top:18px;">
+                ¿No fuiste tú? Restablece tu contraseña de inmediato con el botón de abajo y escríbenos a contacto@ctisystems.com.mx.
+            </div>`,
+        buttonText: 'Restablecer contraseña',
+        buttonUrl: `${pageUrl}/login/forgot-password`,
+        footerNote: 'Te enviamos este aviso para proteger tu cuenta.'
+    });
+    return sendEmail({ to: email, subject: 'Alerta de seguridad: tu contraseña de CTI Systems cambió', html });
 }
