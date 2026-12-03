@@ -1,6 +1,7 @@
 import jwt from 'jsonwebtoken';
 import prisma from '../../../../../../lib/prisma';
 import { computeSalePrice } from '../../../../../../lib/pricing';
+import { getGlobalPaymentsConfig, buildGatewayOrderId } from '../../../../../../lib/payments/globalPayments';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'CTI_TEMP_SECRET_KEY';
 
@@ -46,10 +47,13 @@ export default async function handler(req, res) {
         const shipping = subtotal > 5000 ? 0.0 : 150.0;
         const total = Math.round((subtotal + shipping) * 100) / 100;
 
-        // 3. Obtener credenciales del gateway
-        const merchantId = process.env.GLOBAL_PAYMENTS_MERCHANT_ID || 'TEST_MERCHANT_ID';
-        const apiPassword = process.env.GLOBAL_PAYMENTS_API_PASSWORD || 'TEST_API_PASSWORD';
-        const gatewayUrl = process.env.GLOBAL_PAYMENTS_GATEWAY_URL || 'https://evopaymentsmexico.gateway.mastercard.com';
+        // 3. Obtener credenciales del gateway (sin valores por defecto)
+        const gpConfig = getGlobalPaymentsConfig();
+        if (!gpConfig) {
+            console.error('[Global Payments] GLOBAL_PAYMENTS_MERCHANT_ID / GLOBAL_PAYMENTS_API_PASSWORD no configurados.');
+            return res.status(503).json({ detail: 'El pago con tarjeta no está disponible en este momento.' });
+        }
+        const { merchantId, gatewayUrl } = gpConfig;
 
         // 4. Construir URL de callback dinámica (local vs producción)
         const host = req.headers.host || 'localhost:3000';
@@ -57,19 +61,14 @@ export default async function handler(req, res) {
         const returnUrl = `${protocol}://${host}/carrito/global/callback`;
 
         // Generar ID único para rastrear la orden/sesión
-        const orderId = `CTI_${Date.now()}_${userId}`;
+        const orderId = buildGatewayOrderId(userId);
 
         // 5. Consumir la API REST de Global Payments para iniciar la sesión de Hosted Checkout
-        // Basic Auth en MPGS usa: 'merchant.<merchantId>:<apiPassword>'
-        const authString = `merchant.${merchantId}:${apiPassword}`;
-        const basicAuth = Buffer.from(authString).toString('base64');
-
         const sessionEndpoint = `${gatewayUrl}/api/rest/version/70/merchant/${merchantId}/session`;
 
         console.log(`[Global Payments] Iniciando sesión para Orden ${orderId}, Total: $${total} MXN`);
-        console.log(`[Global Payments] Usando Endpoint: ${sessionEndpoint}`);
 
-        if (merchantId === 'TU_MERCHANT_ID_DE_PRUEBAS') {
+        if (gpConfig.isMock) {
             console.log(`[Global Payments] Modo Sandbox / Mock activado para TU_MERCHANT_ID_DE_PRUEBAS`);
             return res.status(200).json({
                 sessionId: `MOCK_SESSION_${Date.now()}_${userId}`,
@@ -83,7 +82,7 @@ export default async function handler(req, res) {
         const gatewayResponse = await fetch(sessionEndpoint, {
             method: 'POST',
             headers: {
-                'Authorization': `Basic ${basicAuth}`,
+                'Authorization': gpConfig.authHeader,
                 'Content-Type': 'application/json'
             },
             body: JSON.stringify({
@@ -107,9 +106,8 @@ export default async function handler(req, res) {
         if (!gatewayResponse.ok) {
             const errorText = await gatewayResponse.text();
             console.error('[Global Payments] Error del Gateway al crear sesión:', errorText);
-            return res.status(502).json({ 
-                detail: 'Error al comunicarse con la pasarela de pagos del banco',
-                debug: errorText
+            return res.status(502).json({
+                detail: 'Error al comunicarse con la pasarela de pagos del banco'
             });
         }
 
@@ -125,9 +123,8 @@ export default async function handler(req, res) {
             });
         } else {
             console.error('[Global Payments] El Gateway no devolvió SUCCESS:', sessionData);
-            return res.status(400).json({ 
-                detail: 'No se pudo inicializar la sesión de pago correctamente',
-                gatewayData: sessionData 
+            return res.status(400).json({
+                detail: 'No se pudo inicializar la sesión de pago correctamente'
             });
         }
 

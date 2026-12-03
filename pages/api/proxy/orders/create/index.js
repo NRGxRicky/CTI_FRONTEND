@@ -3,6 +3,13 @@ import prisma from '../../../../../lib/prisma';
 import { IngramAdapter } from '../../../../../services/wholesalers/IngramAdapter';
 import { computeSalePrice } from '../../../../../lib/pricing';
 import { sendOrderConfirmationEmail } from '../../../../../services/emailService';
+import {
+    getGlobalPaymentsConfig,
+    isGatewayOrderIdForUser,
+    fetchGatewayOrder,
+    evaluateGatewayOrder
+} from '../../../../../lib/payments/globalPayments';
+import { getPaypalConfig, verifyPaypalOrder } from '../../../../../lib/payments/paypal';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'CTI_TEMP_SECRET_KEY';
 
@@ -31,10 +38,7 @@ export default async function handler(req, res) {
         const {
             payment_method,
             payment_id,
-            result_indicator,
-            success_indicator,
             paypalData,
-            mpPaymentData,
             address,
             requireInvoice
         } = req.body;
@@ -84,93 +88,69 @@ export default async function handler(req, res) {
         const shipping = subtotal > 5000 ? 0.0 : 150.0;
         const total = Math.round((subtotal + shipping) * 100) / 100;
 
-        // 3. Verificar el pago según el método
-        let transactionId = payment_id || `TX_${Date.now()}`;
-        
+        // 3. Verificar el pago SIEMPRE del lado del servidor, consultando al proveedor.
+        //    Solo se aceptan métodos con verificación; cualquier otro valor se rechaza.
+        let transactionId = null;
+
         if (payment_method === 'globalpayments') {
-            if (!result_indicator || !success_indicator) {
-                return res.status(400).json({ detail: 'Indicadores de pago faltantes' });
+            const gpConfig = getGlobalPaymentsConfig();
+            if (!gpConfig) {
+                console.error('[Global Payments] Credenciales no configuradas; no se puede verificar el pago.');
+                return res.status(503).json({ detail: 'El pago con tarjeta no está disponible en este momento.' });
             }
 
-            if (result_indicator !== success_indicator) {
-                console.error('[Global Payments] Desajuste de indicadores:', { result_indicator, success_indicator });
-                return res.status(400).json({ detail: 'El pago no pudo ser verificado. Los indicadores no coinciden.' });
+            if (!isGatewayOrderIdForUser(payment_id, userId)) {
+                return res.status(400).json({ detail: 'Identificador de pago inválido.' });
             }
 
-            // Realizar verificación secundaria del lado del servidor contra la API de Global Payments si no es de pruebas
-            const merchantId = process.env.GLOBAL_PAYMENTS_MERCHANT_ID || 'TEST_MERCHANT_ID';
-            const apiPassword = process.env.GLOBAL_PAYMENTS_API_PASSWORD || 'TEST_API_PASSWORD';
-            const gatewayUrl = process.env.GLOBAL_PAYMENTS_GATEWAY_URL || 'https://evopaymentsmexico.gateway.mastercard.com';
-
-            if (merchantId !== 'TU_MERCHANT_ID_DE_PRUEBAS') {
+            if (gpConfig.isMock) {
+                console.log('[Global Payments] MOCK MODE (solo desarrollo): Saltando verificación con Gateway.');
+            } else {
                 try {
-                    const authString = `merchant.${merchantId}:${apiPassword}`;
-                    const basicAuth = Buffer.from(authString).toString('base64');
-                    const getOrderUrl = `${gatewayUrl}/api/rest/version/70/merchant/${merchantId}/order/${payment_id}`;
-                    
-                    console.log(`[Global Payments] Verificando orden en Gateway: ${getOrderUrl}`);
-                    const checkRes = await fetch(getOrderUrl, {
-                        method: 'GET',
-                        headers: {
-                            'Authorization': `Basic ${basicAuth}`,
-                            'Accept': 'application/json'
-                        }
-                    });
-
-                    if (!checkRes.ok) {
-                        const checkErr = await checkRes.text();
-                        console.error('[Global Payments] Error al consultar orden en gateway:', checkErr);
-                        return res.status(400).json({ detail: 'No se pudo verificar el pago con el banco.', debug: checkErr });
-                    }
-
-                    const gatewayOrder = await checkRes.json();
-                    console.log('[Global Payments] Gateway Order status:', gatewayOrder.status);
-
-                    if (gatewayOrder.status !== 'CAPTURED' && gatewayOrder.status !== 'SUCCESS' && gatewayOrder.status !== 'APPROVED') {
-                        return res.status(400).json({ detail: `El pago no está aprobado. Estado en banco: ${gatewayOrder.status}` });
+                    const gatewayOrder = await fetchGatewayOrder(gpConfig, payment_id);
+                    const verdict = evaluateGatewayOrder(gatewayOrder, total);
+                    if (!verdict.ok) {
+                        console.error(`[Global Payments] Pago ${payment_id} rechazado: ${verdict.reason}`);
+                        return res.status(400).json({ detail: `El pago no pudo ser verificado. ${verdict.reason}` });
                     }
                 } catch (error) {
-                    console.error('[Global Payments] Excepción verificando orden con gateway:', error);
-                    return res.status(500).json({ detail: 'Error interno al comunicarse con el banco.' });
+                    console.error('[Global Payments] Error verificando orden con gateway:', error.message, error.gatewayBody || '');
+                    return res.status(400).json({ detail: 'No se pudo verificar el pago con el banco.' });
                 }
-            } else {
-                console.log('[Global Payments] MOCK MODE: Saltando verificación con Gateway.');
             }
 
             transactionId = payment_id;
         } else if (payment_method === 'paypal') {
-            if (!paypalData) {
-                return res.status(400).json({ detail: 'Datos de PayPal faltantes' });
+            const ppConfig = getPaypalConfig();
+            if (!ppConfig) {
+                console.error('[PayPal] PAYPAL_CLIENT_SECRET no configurado; no se puede verificar el pago.');
+                return res.status(503).json({ detail: 'El pago con PayPal no está disponible en este momento.' });
             }
-            transactionId = paypalData.id || transactionId;
-        } else if (payment_method === 'mercadopago') {
-            if (!mpPaymentData) {
-                return res.status(400).json({ detail: 'Datos de Mercado Pago faltantes' });
+            const paypalOrderId = paypalData?.id;
+            try {
+                const verdict = await verifyPaypalOrder(ppConfig, paypalOrderId, total);
+                if (!verdict.ok) {
+                    console.error(`[PayPal] Pago ${paypalOrderId} rechazado: ${verdict.reason}`);
+                    return res.status(400).json({ detail: `El pago no pudo ser verificado. ${verdict.reason}` });
+                }
+            } catch (error) {
+                console.error('[PayPal] Error verificando orden:', error.message);
+                return res.status(400).json({ detail: 'No se pudo verificar el pago con PayPal.' });
             }
-            transactionId = mpPaymentData.payment_id || mpPaymentData.collection_id || transactionId;
-            
-            // Rechazar simulaciones no autorizadas
-            if (String(transactionId).startsWith('MOCK_') || String(mpPaymentData.preference_id).startsWith('MOCK_')) {
-                return res.status(400).json({ detail: 'Los pagos en modo simulador están deshabilitados.' });
-            }
-
-            // Validar que el pago haya sido aprobado
-            if (mpPaymentData.status !== 'approved' && mpPaymentData.status !== 'SUCCESS') {
-                return res.status(400).json({ detail: `El pago de Mercado Pago no está aprobado. Estado: ${mpPaymentData.status}` });
-            }
+            transactionId = `PAYPAL_${paypalOrderId}`;
+        } else {
+            return res.status(400).json({ detail: 'Método de pago no soportado.' });
         }
 
         // 3.1 Prevenir ataques de replay (reutilización de un mismo pago bancario en múltiples órdenes)
-        if (transactionId && !transactionId.startsWith('TX_')) {
-            const duplicatePayment = await db.order.findFirst({
-                where: { paymentId: transactionId }
+        const duplicatePayment = await db.order.findFirst({
+            where: { paymentId: transactionId }
+        });
+        if (duplicatePayment) {
+            return res.status(409).json({
+                detail: 'Este identificador de transacción ya fue utilizado en una orden previa.',
+                orderId: duplicatePayment.userId === userId ? duplicatePayment.id : undefined
             });
-            if (duplicatePayment) {
-                return res.status(409).json({ 
-                    detail: 'Este identificador de transacción ya fue utilizado en una orden previa.',
-                    orderId: duplicatePayment.id 
-                });
-            }
         }
 
         // 4. Crear Orden Transaccional local y vaciar el carrito

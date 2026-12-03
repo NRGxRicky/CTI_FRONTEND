@@ -9,6 +9,9 @@ export default async function handler(req, res) {
         return res.status(405).json({ detail: 'Method not allowed' });
     }
 
+    // Mercado Pago no se usa en CTI Systems: endpoint deshabilitado.
+    return res.status(410).json({ detail: 'Mercado Pago no está disponible.' });
+
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
         return res.status(401).json({ detail: 'No token provided' });

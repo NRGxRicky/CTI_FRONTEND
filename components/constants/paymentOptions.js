@@ -40,23 +40,25 @@ const resolveFlags = (id, defaults) => {
   return { msi, contado };
 };
 
+// PayPal se muestra solo cuando el servidor puede verificar los pagos
+// (requiere PAYPAL_CLIENT_SECRET en Coolify). Cambiar a true al configurarlo.
+const PAYPAL_ENABLED = false;
+
+// Mercado Pago no se usa en CTI Systems (retirado del checkout).
+
 const basePaymentOptions = [
-  {
-    id: 'paypal',
-    title: 'PayPal',
-    subtitle: 'Hasta 3 MSI con tarjetas de crédito participantes con PayPal.',
-    imgSrc: '/images/paypal-logo-footer.png',
-    msi: true,
-    contado: false,
-  },
-  {
-    id: 'mercadopago',
-    title: 'Mercado Pago',
-    subtitle: 'Disfruta de un pago único con Mercado Pago o hasta 12 pagos con Mercado Crédito.',
-    imgSrc: '/images/logo-mercado-pago.png',
-    msi: false,
-    contado: true,
-  },
+  ...(PAYPAL_ENABLED
+    ? [
+        {
+          id: 'paypal',
+          title: 'PayPal',
+          subtitle: 'Hasta 3 MSI con tarjetas de crédito participantes con PayPal.',
+          imgSrc: '/images/paypal-logo-footer.png',
+          msi: true,
+          contado: false,
+        },
+      ]
+    : []),
   {
     id: 'globalpayments',
     title: 'Tarjeta de Crédito / Débito',
