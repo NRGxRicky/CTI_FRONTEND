@@ -63,7 +63,7 @@ const PaymentsChange = () => {
 								carrito:
 							</span>
 							<span className='payments-change__label-status'>
-								{payment ? 'MSI/Pagos' : 'Contado'}
+								{payment ? 'A pagos' : 'Contado'}
 							</span>
 							<div className='payments-change__label-help text--off'>
 								Haz clic en la opción de pago que prefieras.

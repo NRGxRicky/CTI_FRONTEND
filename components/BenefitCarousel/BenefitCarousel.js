@@ -165,10 +165,10 @@ const BenefitCarousel = () => {
 								</g>
 							</svg>
 							<div className='card-content'>
-								<h3 className='card-title'>Paga a Meses sin Intereses</h3>
+								<h3 className='card-title'>Paga con Tarjeta</h3>
 								<p className='card-description'>
-									Disfruta de hasta 3 Meses sin intereses con tarjetas de
-									crédito participantes.
+									Paga de forma segura con tarjetas de crédito o débito
+									VISA, Mastercard o Carnet.
 								</p>
 							</div>
 						</div>

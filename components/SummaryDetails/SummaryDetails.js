@@ -759,7 +759,7 @@ const SummaryDetails = ({ urlAction, step }) => {
 						className={`payments__label-status ${hasQuoteItems ? 'disabled' : ''}`}
 						onClick={() => !hasQuoteItems && dispatch(showPaymentsChange())}
 					>
-						{cartMsi ? 'MSI/Pagos' : 'Contado'}
+						{cartMsi ? 'A pagos' : 'Contado'}
 						{hasQuoteItems && ' (fijo por cotización)'}
 					</span>
 				</div>

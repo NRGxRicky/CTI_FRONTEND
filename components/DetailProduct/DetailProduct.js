@@ -354,22 +354,6 @@ const DetailProduct = ({
 						<div className='payments-change__label-help text--off'>
 							*Haz clic en la opción de pago que prefieras.
 						</div>
-						<div className='product__price__item'>
-							<span className='product_price__info_payment'>
-								Hasta{' '}
-								<span className='text--red'>
-									3 meses sin intereses de ${' '}
-									{CurrencyFormat(
-										item.precio_final_descuento > 0
-											? item.precio_final_descuento / 3
-											: item.precio_final / 3
-									)}
-								</span>
-							</span>
-							<div className='product_price__info_payment text--off'>
-								(Con tarjetas de crédito participantes)
-							</div>
-						</div>
 					</div>
 
 					{/* KUESKIPAY WIDGET */}
