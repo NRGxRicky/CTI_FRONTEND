@@ -239,6 +239,16 @@ const Index = () => {
 						<p>Por favor, revisa los detalles de tu compra y completa el pago para que podamos procesarlo.</p>
 					</>
 				}
+				{order.status == 'TEST' &&
+					<>
+						<p>
+							<strong>[PRUEBA]</strong> Este pedido se hizo con la tarjeta de prueba del banco: no se cobró dinero real y no se enviará.
+						</p>
+						<p>
+							Se ha enviado la información de la compra al correo: <strong>{username}</strong>.
+						</p>
+					</>
+				}
 				{order.status == 'CREATED' &&
 					<>
 						<p>
@@ -280,7 +290,7 @@ const Index = () => {
 							</tr>
 						</thead>
 						<tbody>
-							{order.items.map((item) => (
+							{(order.items || []).map((item) => (
 								<tr key={item.id}>
 									<td>
 										<div className='product__image'>
