@@ -104,6 +104,10 @@ model Order {
   
   // Datos Ingram
   ingramOrderId  String?      // OrderNumber regresado por Ingram
+
+  // Copia de la dirección de envío al momento de la compra (no cambia si el
+  // cliente edita o borra después su domicilio)
+  shippingAddress Json?
   
   items          OrderItem[]
   

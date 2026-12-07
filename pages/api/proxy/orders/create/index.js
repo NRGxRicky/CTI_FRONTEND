@@ -12,6 +12,7 @@ import {
     evaluateGatewayOrder
 } from '../../../../../lib/payments/globalPayments';
 import { getPaypalConfig, verifyPaypalOrder } from '../../../../../lib/payments/paypal';
+import { resolveShippingAddress } from '../../../../../lib/orders/shippingAddress';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'CTI_TEMP_SECRET_KEY';
 
@@ -165,6 +166,12 @@ export default async function handler(req, res) {
             });
         }
 
+        // 3.2 Dirección de envío: se guarda una copia fija en la orden
+        const shippingAddress = await resolveShippingAddress(db, userId, address);
+        if (!shippingAddress) {
+            console.error(`[Checkout] Usuario ${userId} pagó sin dirección de envío válida (pago ${transactionId}).`);
+        }
+
         // 4. Crear Orden Transaccional local y vaciar el carrito
         const [order] = await db.$transaction([
             db.order.create({
@@ -177,6 +184,7 @@ export default async function handler(req, res) {
                     status: isTestPayment ? 'PENDING' : 'PAID',
                     paymentId: transactionId,
                     paymentMethod: isTestPayment ? 'globalpayments_prueba' : payment_method,
+                    shippingAddress: shippingAddress || undefined,
                     items: {
                         create: orderItemsData
                     }
@@ -199,7 +207,7 @@ export default async function handler(req, res) {
                 shipping: shipping,
                 // Usar el precio de venta congelado (con margen), no el costo del producto
                 items: cartItems.map((ci, idx) => ({ ...ci, price: orderItemsData[idx].price })),
-                address: address || {},
+                address: shippingAddress || address || {},
                 user: buyerUser || {},
                 paymentMethod: isTestPayment ? 'Tarjeta (PRUEBA - sandbox del banco)' : payment_method,
                 isTest: isTestPayment
@@ -222,14 +230,15 @@ export default async function handler(req, res) {
         }
         try {
             const user = await db.user.findUnique({ where: { id: userId } });
-            
-            const fallbackAddress = address || {
-                calle: 'Av Principal',
-                numero: '123',
-                ciudad: 'Mexico City',
-                estado: 'DF',
-                codigo_postal: '11000',
-                telefono: user?.telefono || '0000000000'
+
+            // Nunca surtir a una dirección inventada: sin dirección la orden queda
+            // PAID para que el administrador la complete y la envíe a mano.
+            if (!shippingAddress) {
+                throw new Error(`Orden CTI-${order.id} sin dirección de envío; no se envía a Ingram.`);
+            }
+            const fallbackAddress = {
+                ...shippingAddress,
+                telefono: shippingAddress.telefono || user?.telefono || '0000000000'
             };
 
             console.log(`[Checkout] Enviando orden CTI-${order.id} a Ingram Micro`);
